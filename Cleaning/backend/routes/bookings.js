@@ -8,31 +8,41 @@ import {
     isValidDate,
     reasonMessage
 } from "../utils/schedule.js";
+import { LIMITS, asyncHandler, isValidPhone, text, today, tooLong } from "../utils/validate.js";
 
 const router = Router();
 const FILE = "bookings.json";
 
 
-function validateBooking(body) {
+function validateBooking(b) {
     const errors = [];
 
-    if (!body.name || !body.name.trim()) {
-        errors.push("Name is required.");
+    if (Object.values(b).some((v) => v === null)) {
+        errors.push("All fields must be text.");
+        return errors;
     }
 
-    if (!body.address || !body.address.trim()) {
-        errors.push("Address is required.");
-    }
+    if (!b.name) errors.push("Name is required.");
+    else if (tooLong(b.name, LIMITS.name)) errors.push(`Name must be at most ${LIMITS.name} characters.`);
 
-    if (!body.date) {
+    if (!b.address) errors.push("Address is required.");
+    else if (tooLong(b.address, LIMITS.address)) errors.push(`Address must be at most ${LIMITS.address} characters.`);
+
+    if (!b.phone) errors.push("Phone number is required.");
+    else if (tooLong(b.phone, LIMITS.phone) || !isValidPhone(b.phone)) errors.push("Please enter a valid phone number.");
+
+    if (!b.date) {
         errors.push("Date is required.");
-    } else if (!isValidDate(body.date)) {
+    } else if (!isValidDate(b.date)) {
         errors.push("Date must be in YYYY-MM-DD format.");
+    } else if (b.date < today()) {
+        errors.push("Please choose today or a future date.");
     }
 
-    if (!body.time) {
-        errors.push("Time is required.");
-    }
+    if (!b.time) errors.push("Time is required.");
+
+    if (tooLong(b.service, LIMITS.service)) errors.push(`Service must be at most ${LIMITS.service} characters.`);
+    if (tooLong(b.message, LIMITS.message)) errors.push(`Message must be at most ${LIMITS.message} characters.`);
 
     return errors;
 }
@@ -48,92 +58,95 @@ function runExclusive(task) {
 
 // GET /api/bookings/availability?date=YYYY-MM-DD — which times are free
 // (public; returns NO customer details, only slot states)
-router.get("/availability", async (req, res, next) => {
-    try {
-        const { date } = req.query;
+router.get("/availability", asyncHandler(async (req, res) => {
+    const date = text(req.query.date);
 
-        if (!isValidDate(date)) {
-            return res.status(400).json({
-                success: false,
-                message: "Query parameter 'date' is required (YYYY-MM-DD)."
-            });
-        }
-
-        const bookings = await readAll(FILE);
-        const slots = getSlotStates(bookings, date);
-
-        res.json({
-            success: true,
-            date,
-            maxPerDay: MAX_BOOKINGS_PER_DAY,
-            freeHoursBetween: FREE_HOURS_BETWEEN,
-            fullyBooked: slots.every((s) => !s.available),
-            slots
+    if (!date || !isValidDate(date)) {
+        return res.status(400).json({
+            success: false,
+            message: "Query parameter 'date' is required (YYYY-MM-DD)."
         });
-    } catch (err) {
-        next(err);
     }
-});
+
+    const bookings = await readAll(FILE);
+    const slots = getSlotStates(bookings, date);
+
+    res.json({
+        success: true,
+        date,
+        maxPerDay: MAX_BOOKINGS_PER_DAY,
+        freeHoursBetween: FREE_HOURS_BETWEEN,
+        fullyBooked: slots.every((s) => !s.available),
+        slots
+    });
+}));
 
 // POST /api/bookings — create a new booking (public, customers use this)
-router.post("/", async (req, res, next) => {
-    try {
-        const { name, address, phone, date, time, service, message } = req.body || {};
+router.post("/", asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const input = {
+        name: text(body.name),
+        address: text(body.address),
+        phone: text(body.phone),
+        date: text(body.date),
+        time: text(body.time),
+        service: text(body.service),
+        message: text(body.message)
+    };
 
-        const errors = validateBooking({ name, address, date, time });
-        if (errors.length > 0) {
-            return res.status(400).json({ success: false, errors });
+    const errors = validateBooking(input);
+    if (errors.length > 0) {
+        return res.status(400).json({ success: false, errors });
+    }
+
+    const { name, address, phone, date, time, service, message } = input;
+
+    const outcome = await runExclusive(async () => {
+        const bookings = await readAll(FILE);
+        const slot = getSlotStates(bookings, date).find((s) => s.time === time);
+
+        if (!slot) {
+            return { status: 400, body: { success: false, errors: ["Please choose one of the listed times."] } };
         }
 
-        const outcome = await runExclusive(async () => {
-            const bookings = await readAll(FILE);
-            const slot = getSlotStates(bookings, date).find((s) => s.time === time);
+        if (!slot.available) {
+            return { status: 409, body: { success: false, reason: slot.reason, message: reasonMessage(slot.reason) } };
+        }
 
-            if (!slot) {
-                return { status: 400, body: { success: false, errors: ["Please choose one of the listed times."] } };
-            }
-
-            if (!slot.available) {
-                return { status: 409, body: { success: false, reason: slot.reason, message: reasonMessage(slot.reason) } };
-            }
-
-            const booking = await appendOne(FILE, {
-                name: name.trim(),
-                address: address.trim(),
-                phone: phone ? phone.trim() : "",
-                date,
-                time,
-                service: service || "House Cleaning",
-                message: message ? message.trim() : "",
-                status: "pending"
-            });
-
-            return {
-                status: 201,
-                body: {
-                    success: true,
-                    message: `Booking received! ${booking.name} is scheduled for ${booking.date} at ${booking.time}.`,
-                    booking
-                }
-            };
+        const booking = await appendOne(FILE, {
+            name,
+            address,
+            phone,
+            date,
+            time,
+            service: service || "House Cleaning",
+            message,
+            status: "pending"
         });
 
-        return res.status(outcome.status).json(outcome.body);
-    } catch (err) {
-        next(err);
-    }
-});
+        return {
+            status: 201,
+            body: {
+                success: true,
+                message: `Booking received! ${booking.name} is scheduled for ${booking.date} at ${booking.time}.`,
+                booking
+            }
+        };
+    });
+
+    return res.status(outcome.status).json(outcome.body);
+}));
 
 // GET /api/bookings — list all bookings (admin only)
-router.get("/", requireAdmin, async (_req, res) => {
+router.get("/", requireAdmin, asyncHandler(async (_req, res) => {
     const bookings = await readAll(FILE);
     bookings.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     res.json({ success: true, count: bookings.length, bookings });
-});
+}));
 
 // PATCH /api/bookings/:id — update a booking's status (admin only)
-router.patch("/:id", requireAdmin, async (req, res) => {
-    const { status } = req.body || {};
+router.patch("/:id", requireAdmin, asyncHandler(async (req, res) => {
+    const status = text((req.body || {}).status);
     const allowed = ["pending", "confirmed", "done", "cancelled"];
 
     if (!allowed.includes(status)) {
@@ -150,6 +163,6 @@ router.patch("/:id", requireAdmin, async (req, res) => {
     }
 
     res.json({ success: true, booking: updated });
-});
+}));
 
 export default router;

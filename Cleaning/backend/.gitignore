@@ -3,3 +3,6 @@ node_modules/
 .env
 dist/
 build/
+
+# customer data — never commit (bookings, contact messages)
+data/*.json

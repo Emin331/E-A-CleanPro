@@ -212,6 +212,7 @@ function Booking() {
 
                                 <input
                                     type="date"
+                                    min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
                                     value={date}
                                     onChange={(e) =>
                                         setDate(e.target.value)
