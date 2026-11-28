@@ -1,7 +1,10 @@
 // Booking rules in ONE place — change the numbers here and both the
-// availability endpoint and the booking check follow.
+// availability endpoint and the booking check follow. The frontend reads the
+// times and limits from the availability endpoint, so it follows too.
 
-// Bookable start times (must match what the customer sees in the form).
+import { addDays, nowMinutes, today } from "./validate.js";
+
+// Bookable start times.
 export const SLOTS = [
     "09:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM",
     "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"
@@ -14,6 +17,12 @@ export const MAX_BOOKINGS_PER_DAY = 2;
 // 3 → a 10:00 booking blocks 11:00, 12:00 and 13:00; 14:00 is the next
 // possible start. (The same gap applies before it: 09:00 is blocked too.)
 export const FREE_HOURS_BETWEEN = 3;
+
+// Customers can book at most this many days ahead.
+export const MAX_DAYS_AHEAD = 90;
+
+// A slot today must start at least this many minutes from now.
+export const MIN_NOTICE_MINUTES = 60;
 
 const MIN_START_DIFF_MINUTES = (FREE_HOURS_BETWEEN + 1) * 60;
 
@@ -32,21 +41,31 @@ export function isValidDate(date) {
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date;
 }
 
+// The range of dates a customer may pick: today … today + MAX_DAYS_AHEAD.
+export function bookableRange() {
+    const first = today();
+    return { minDate: first, maxDate: addDays(first, MAX_DAYS_AHEAD) };
+}
+
 // Cancelled bookings free up their slot; everything else still counts.
 function activeOn(bookings, date) {
     return bookings.filter((b) => b.date === date && b.status !== "cancelled");
 }
 
 // Returns every slot for the day with { time, available, reason? }.
-// reason: "booked" | "too_close" | "day_full"
+// reason: "past" | "booked" | "too_close" | "day_full"
 export function getSlotStates(bookings, date) {
     const active = activeOn(bookings, date);
     const taken = active.map((b) => timeToMinutes(b.time)).filter((m) => m !== null);
     const dayFull = active.length >= MAX_BOOKINGS_PER_DAY;
+    const earliest = date === today() ? nowMinutes() + MIN_NOTICE_MINUTES : -1;
 
     return SLOTS.map((time) => {
         const minutes = timeToMinutes(time);
 
+        if (minutes < earliest) {
+            return { time, available: false, reason: "past" };
+        }
         if (taken.includes(minutes)) {
             return { time, available: false, reason: "booked" };
         }
@@ -62,6 +81,8 @@ export function getSlotStates(bookings, date) {
 
 export function reasonMessage(reason) {
     switch (reason) {
+        case "past":
+            return `That time has already passed (bookings for today need at least ${MIN_NOTICE_MINUTES} minutes' notice). Please choose a later time.`;
         case "day_full":
             return `This day is fully booked (max ${MAX_BOOKINGS_PER_DAY} bookings per day). Please choose another date.`;
         case "too_close":

@@ -56,6 +56,10 @@ textarea {
   color: red;
 }
 
+.logo span {
+  color: #17221c;
+}
+
 .nav-links {
   display: flex;
   gap: 30px;
@@ -321,7 +325,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  background:rgb(240, 155, 155);
+  background: rgb(240, 155, 155);
   border-radius: 50%;
   font-size: 30px;
   margin-bottom: 20px;
@@ -393,7 +397,7 @@ textarea {
   width: 100%;
   padding: 14px 15px;
   margin-bottom: 17px;
-  background:rgb(247, 241, 241);
+  background: rgb(247, 241, 241);
   border: 1px solid #d8eee2;
   border-radius: 8px;
   color: red;
@@ -420,7 +424,7 @@ textarea {
 .success-message {
   margin-top: 15px;
   padding: 12px;
-  background:rgb(247, 241, 241);
+  background: rgb(247, 241, 241);
   color: red;
   border-radius: 8px;
   text-align: center;
@@ -457,9 +461,116 @@ textarea {
   cursor: not-allowed;
 }
 
+/* PRICING */
+
+.pricing {
+  background: #f8faf9;
+}
+
+.price-card {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 15px 35px;
+  background: #ffffff;
+  border: 1px solid #e5e5e5;
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+}
+
+.price-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 20px 0;
+  border-bottom: 1px solid #eeeeee;
+  font-size: 17px;
+}
+
+.price-row:last-child {
+  border-bottom: none;
+}
+
+.price-row strong {
+  color: red;
+}
+
+/* CONTACT */
+
+.contact-simple {
+  display: flex;
+  justify-content: center;
+  gap: 25px;
+  flex-wrap: wrap;
+}
+
+.contact-item {
+  width: 260px;
+  padding: 30px;
+  text-align: center;
+  background: #ffffff;
+  border: 1px solid #eeeeee;
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+}
+
+.contact-item-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(247, 241, 241);
+  border-radius: 50%;
+  font-size: 26px;
+}
+
+.contact-item h3 {
+  font-size: 20px;
+  margin-bottom: 6px;
+}
+
+.contact-item p,
+.contact-item a {
+  color: #666666;
+}
+
+.contact-item a:hover {
+  color: red;
+}
+
+.contact-form-title {
+  font-size: 22px;
+  margin-bottom: 20px;
+  text-align: center;
+}
+
+.form-notice {
+  margin-top: 0;
+  margin-bottom: 17px;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.booking-hint a {
+  color: red;
+  font-weight: 600;
+}
+
 /* FOOTER */
 
 .footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   padding: 25px;
   text-align: center;
   background: #ffffff;

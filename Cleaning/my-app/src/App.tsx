@@ -1,37 +1,29 @@
-
-import Navbar from "./assets/Components/Navbar";
-import Hero from "./assets/Components/Hero";
-import Booking from "./assets/Components/Booking";
-import Price from "./assets/Components/Price"
-import Contact from "./assets/Components/Contact";
-
+import Navbar from "./components/Navbar";
+import Hero from "./components/Hero";
+import Booking from "./components/Booking";
+import Price from "./components/Price";
+import Contact from "./components/Contact";
+import Logo from "./components/Logo";
+import { BUSINESS } from "./config";
 
 function App() {
     return (
         <>
             <Navbar />
-            
 
-            <Hero />
-
-             <Booking />
-             
-             <Price/>
-
-            <Contact />
-
+            <main>
+                <Hero />
+                <Booking />
+                <Price />
+                <Contact />
+            </main>
 
             <footer>
                 <div className="container footer">
-
-                    <div className="logo">
-                        E&A Clean<span>Pro</span>
-                    </div>
-
+                    <Logo />
                     <p>
-                        © 2026 E&A CleanPro. All rights reserved.
+                        © {new Date().getFullYear()} {BUSINESS.name}. All rights reserved.
                     </p>
-
                 </div>
             </footer>
         </>
@@ -39,4 +31,3 @@ function App() {
 }
 
 export default App;
-

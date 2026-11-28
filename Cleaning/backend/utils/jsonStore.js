@@ -1,4 +1,8 @@
+// Local-development storage: one JSON file per collection in backend/data/.
+// (In production the Redis engine in store.js is used instead.)
+
 import { promises as fs } from "fs";
+import crypto from "crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -46,17 +50,18 @@ async function writeFileItems(filePath, items) {
     await fs.rename(tmp, filePath);
 }
 
-export async function readAll(fileName) {
-    const filePath = await ensureFile(fileName);
-    return withLock(fileName, () => readFileItems(filePath));
+// ensureFile runs inside the lock as well, so creating an empty file can never
+// race with (and overwrite) the first real write.
+export function readAll(fileName) {
+    return withLock(fileName, async () => readFileItems(await ensureFile(fileName)));
 }
 
-export async function appendOne(fileName, entry) {
-    const filePath = await ensureFile(fileName);
+export function appendOne(fileName, entry) {
     return withLock(fileName, async () => {
+        const filePath = await ensureFile(fileName);
         const items = await readFileItems(filePath);
         const record = {
-            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+            id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"),
             createdAt: new Date().toISOString(),
             ...entry
         };
@@ -66,9 +71,9 @@ export async function appendOne(fileName, entry) {
     });
 }
 
-export async function updateOne(fileName, id, patch) {
-    const filePath = await ensureFile(fileName);
+export function updateOne(fileName, id, patch) {
     return withLock(fileName, async () => {
+        const filePath = await ensureFile(fileName);
         const items = await readFileItems(filePath);
         const index = items.findIndex((item) => item.id === id);
 

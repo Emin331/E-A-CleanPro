@@ -1,3 +1,5 @@
+import { BUSINESS } from "../config";
+
 function Hero() {
     return (
         <section id="home" className="hero">
@@ -31,7 +33,7 @@ function Hero() {
                         </a>
 
                         <a
-                            href="tel:+48793596370"
+                            href={`tel:${BUSINESS.phoneLink}`}
                             className="secondary-button"
                         >
                             Call Us
@@ -43,7 +45,7 @@ function Hero() {
 
                 <div className="hero-box">
 
-                    <div className="hero-icon">
+                    <div className="hero-icon" aria-hidden="true">
                         🧹
                     </div>
 
@@ -77,6 +79,3 @@ function Hero() {
 }
 
 export default Hero;
-
-
-

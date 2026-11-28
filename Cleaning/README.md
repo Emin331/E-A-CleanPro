@@ -1,77 +1,61 @@
-# CleanPro — Full Stack
+# E&A CleanPro — Full Stack
 
-- `my-app/` — React + TypeScript + Vite frontend (your existing UI)
-- `backend/` — Express API for bookings & contact form (new)
+- `my-app/` — React + TypeScript + Vite frontend (website + admin panel)
+- `backend/` — Express API for bookings, contact messages and admin login
+- `api/index.js` — the same API as a Vercel serverless function
+- `vercel.json` — tells Vercel how to build the site and route `/api/*`
 
-Everything lives in this one project folder. Two ways to run it:
-
-## Option A — one command, dev mode (frontend + backend together)
+## Run locally
 
 ```bash
 npm install          # installs concurrently at the root
 npm run install:all  # installs backend + frontend deps
+cp backend/.env.example backend/.env    # then set ADMIN_USERNAME / ADMIN_PASSWORD
+cp my-app/.env.example my-app/.env
 npm run dev
 ```
-This starts **both** servers at once from the project root:
+
 - backend → http://localhost:5000
-- frontend → http://localhost:5173 (talks to the backend automatically)
+- frontend → http://localhost:5173
+- admin panel → http://localhost:5173/admin.html
 
-## Option B — one server, production mode (single port)
+Locally, data is saved in `backend/data/*.json` (not committed to git).
 
-Builds the frontend and has the backend serve it directly — only one
-process, one port, no CORS needed:
+Single-port production mode on your own server: `npm start`
+(builds the frontend and serves everything from http://localhost:5000).
 
-```bash
-npm run install:all
-npm start
-```
-Now the whole site (frontend **and** API) is at **http://localhost:5000**.
+## Deploy on Vercel (frontend + backend together)
 
-## Manual / two-terminal way (if you prefer)
+One-time setup in the Vercel dashboard (project → **Settings**):
 
-**Terminal 1 — backend**
-```bash
-cd backend
-npm install
-cp .env.example .env
-npm start
-```
+1. **Build and Deployment → Root Directory:** `Cleaning`
+   (the folder with `vercel.json`). Leave the build/install/output
+   commands on their defaults — `vercel.json` sets them.
+2. **Storage → Create / Connect Database → Upstash (Redis)**, free plan,
+   connect it to this project. Vercel adds the database variables itself.
+   Without it the API answers "Database is not connected".
+3. **Environment Variables:** add `ADMIN_USERNAME` and `ADMIN_PASSWORD`
+   (a long, unique password). Optional: `SESSION_SECRET`, `TIME_ZONE`.
+4. **Deployments → Redeploy** (or push to `main`).
 
-**Terminal 2 — frontend**
-```bash
-cd my-app
-npm install
-cp .env.example .env
-npm run dev
-```
+Check: `https://<your-site>/api/health` should show `"storage":"redis"`.
 
-## Admin panel — see customer bookings & messages
+Customers must be able to open the site: in **Settings → Deployment
+Protection**, Vercel Authentication should not cover the production domain.
 
-Open **http://localhost:5173/admin.html** (or your deployed site + `/admin.html`).
+## Booking rules
 
-- Log in with the **name + password** set in `backend/.env`
-  (`ADMIN_USERNAME` / `ADMIN_PASSWORD` — defaults are `admin` / `changeme123`, change them!).
-- See every booking with name, email, phone, date/time, and message.
-- Change a booking's status: Pending → Confirmed → Done / Cancelled.
-- See every contact-form message too.
-- "Refresh" button reloads the latest data from the server.
+Set in `backend/utils/schedule.js`: time slots, max 2 bookings per day,
+3 free hours between bookings, today's slots need 60 minutes' notice,
+bookings up to 90 days ahead. The server enforces all of them; the form
+shows the same state from `/api/bookings/availability`.
 
-This is separate from the main site (`/`) so customers never see it.
+Public forms are limited per visitor IP (10 bookings / 5 messages per hour);
+admin login is blocked for 15 minutes after 5 wrong passwords.
 
-## What changed in the frontend
+## Admin panel
 
-- `src/api.ts` — small fetch helper that calls the backend.
-- `src/assets/Components/Booking.tsx` — the booking form now submits to
-  `POST /api/bookings` instead of only updating local state, and shows a
-  real success/error message from the server.
-- `src/assets/Components/Contact.tsx` — added an actual contact form that
-  submits to `POST /api/contact`; filled in the previously-empty Email
-  contact card.
-- `src/index.css` — added `.error-message` and `.contact-form` styles.
-
-## Deploying
-
-Any host works for the backend (Render, Railway, Fly.io, a VPS, etc.).
-Once deployed, set `VITE_API_URL` in the frontend's `.env` to the backend's
-public URL, and `CORS_ORIGIN` in the backend's `.env` to the frontend's
-public URL.
+`/admin.html` — log in with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+The server returns a signed session token (valid 12 hours, kept only until
+the browser tab is closed); the password is never stored in the browser.
+Changing `ADMIN_PASSWORD` logs every admin session out.

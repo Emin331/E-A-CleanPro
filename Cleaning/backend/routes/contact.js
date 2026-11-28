@@ -1,14 +1,14 @@
 import { Router } from "express";
-import { appendOne, readAll } from "../utils/jsonStore.js";
+import { appendOne, readAll } from "../utils/store.js";
 import { requireAdmin } from "../utils/adminAuth.js";
-import { LIMITS, asyncHandler, text, tooLong } from "../utils/validate.js";
+import { rateLimit } from "../utils/rateLimit.js";
+import { EMAIL_RE, LIMITS, asyncHandler, text, tooLong } from "../utils/validate.js";
 
 const router = Router();
-const FILE = "contacts.json";
+const COLLECTION = "contacts";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-router.post("/", asyncHandler(async (req, res) => {
+// POST /api/contact — a visitor sends a message (public)
+router.post("/", rateLimit({ name: "contact", max: 5, windowMinutes: 60 }), asyncHandler(async (req, res) => {
     const body = req.body || {};
     const name = text(body.name);
     const email = text(body.email);
@@ -32,17 +32,17 @@ router.post("/", asyncHandler(async (req, res) => {
         return res.status(400).json({ success: false, errors });
     }
 
-    const entry = await appendOne(FILE, { name, email, message });
+    await appendOne(COLLECTION, { name, email, message });
 
     return res.status(201).json({
         success: true,
-        message: "Thanks for reaching out! We'll get back to you shortly.",
-        entry
+        message: "Thanks for reaching out! We'll get back to you shortly."
     });
 }));
 
+// GET /api/contact — list all messages (admin only)
 router.get("/", requireAdmin, asyncHandler(async (_req, res) => {
-    const contacts = await readAll(FILE);
+    const contacts = await readAll(COLLECTION);
     contacts.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     res.json({ success: true, count: contacts.length, contacts });
 }));

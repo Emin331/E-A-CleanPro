@@ -1,8 +1,22 @@
 # CleanPro Backend
 
-Simple Express API for the CleanPro cleaning-service website. Handles the
-**Booking** form and the **Contact** form, storing submissions as JSON files
-in `data/` (no database setup needed).
+Express API for the CleanPro website: the booking form, the contact form and
+the admin panel.
+
+- `app.js` — the API (routes, CORS, error handling)
+- `server.js` — local / own-server entry point (`app.listen`, serves the built frontend)
+- `../api/index.js` — Vercel entry point (same `app.js`)
+
+## Storage
+
+`utils/store.js` picks the engine automatically:
+
+- **Upstash Redis** when `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`
+  (or Vercel's `KV_REST_API_URL` + `KV_REST_API_TOKEN`) are set — production.
+- **JSON files** in `data/` otherwise — local development.
+
+On Vercel without a database the API refuses with a clear 503 message
+instead of losing data.
 
 ## Setup
 
@@ -10,36 +24,34 @@ in `data/` (no database setup needed).
 cd backend
 npm install
 cp .env.example .env
-npm start
+npm run dev
 ```
 
 Server runs at `http://localhost:5000` by default (change `PORT` in `.env`).
 
 ## Endpoints
 
-| Method | Path             | Description                     |
-|--------|------------------|----------------------------------|
-| GET    | `/api/health`    | Health check                    |
-| POST   | `/api/bookings`  | Create a booking                |
-| GET    | `/api/bookings`  | List all bookings (admin only)  |
-| PATCH  | `/api/bookings/:id` | Update a booking's status (admin only) |
-| POST   | `/api/contact`   | Send a contact message          |
-| GET    | `/api/contact`   | List all contact messages (admin only) |
-| POST   | `/api/admin/login` | Check admin password         |
+| Method | Path                                   | Description                              |
+|--------|----------------------------------------|------------------------------------------|
+| GET    | `/api/health`                          | Health check (shows the storage engine)  |
+| GET    | `/api/bookings/availability?date=YYYY-MM-DD` | Free / taken times for a day       |
+| POST   | `/api/bookings`                        | Create a booking                          |
+| POST   | `/api/contact`                         | Send a contact message                    |
+| POST   | `/api/admin/login`                     | `{ username, password }` → session token  |
+| GET    | `/api/bookings`                        | List bookings (admin)                     |
+| PATCH  | `/api/bookings/:id`                    | `{ status }` — update a booking (admin)   |
+| GET    | `/api/contact`                         | List contact messages (admin)             |
 
-The "admin only" routes require `x-admin-user` and `x-admin-key` headers
-matching `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`. The admin panel
-in the frontend (`/admin.html`) handles this automatically once you log
-in there with your name and password.
+Admin routes need the header `Authorization: Bearer <token>` from the login.
 
 ### POST /api/bookings
 
 ```json
 {
   "name": "John Smith",
-  "email": "john@email.com",
-  "phone": "+48 000 000 00",
-  "date": "2026-09-20",
+  "address": "Street 1, Warsaw",
+  "phone": "+48 000 000 000",
+  "date": "2026-12-20",
   "time": "10:00 AM",
   "service": "House Cleaning",
   "message": "Please bring extra supplies."
@@ -55,11 +67,3 @@ in there with your name and password.
   "message": "Do you clean offices too?"
 }
 ```
-
-## Notes
-
-- Data is stored in `data/bookings.json` and `data/contacts.json`. Swap
-  `utils/jsonStore.js` for a real database (Postgres, MongoDB, etc.) later
-  without touching the routes' logic much.
-- CORS is restricted to `CORS_ORIGIN` in `.env` — add your deployed frontend
-  URL there once you host it.

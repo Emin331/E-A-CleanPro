@@ -28,9 +28,41 @@ export function isValidPhone(value) {
     return PHONE_RE.test(value) && (value.match(/\d/g) || []).length >= 6;
 }
 
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// The business runs in one time zone — "today" and "now" are measured there,
+// not in the server's zone (Vercel servers run in UTC).
+export const TIME_ZONE = process.env.TIME_ZONE || "Europe/Warsaw";
+
+function partsNow(timeZone = TIME_ZONE) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+    }).formatToParts(new Date());
+    const get = (type) => parts.find((p) => p.type === type).value;
+    return { date: `${get("year")}-${get("month")}-${get("day")}`, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
+}
+
 // Today's date (YYYY-MM-DD) in the business time zone.
-export function today(timeZone = process.env.TIME_ZONE || "Europe/Warsaw") {
-    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+export function today() {
+    return partsNow().date;
+}
+
+// Minutes since midnight right now, in the business time zone.
+export function nowMinutes() {
+    return partsNow().minutes;
+}
+
+// "2026-12-30" + 5 days -> "2027-01-04"
+export function addDays(date, days) {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
 }
 
 // Wraps an async route so any thrown error goes to the central error handler

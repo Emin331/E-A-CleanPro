@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent, type CSSProperties } from "react";
 import {
+    ApiError,
     adminLogin,
-    clearAdminCreds,
+    clearSession,
     fetchBookings,
     fetchContacts,
-    getStoredAdminCreds,
-    storeAdminCreds,
+    getStoredSession,
+    storeSession,
     updateBookingStatus,
-    type AdminCreds,
+    type AdminSession,
     type Booking,
     type ContactMessage
 } from "./api";
@@ -19,7 +20,13 @@ const STATUS_COLORS: Record<Booking["status"], string> = {
     cancelled: "#c0392b"
 };
 
-function LoginScreen({ onLoggedIn }: { onLoggedIn: (creds: AdminCreds) => void }) {
+function LoginScreen({
+    onLoggedIn,
+    notice
+}: {
+    onLoggedIn: (session: AdminSession) => void;
+    notice: string;
+}) {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
@@ -31,21 +38,12 @@ function LoginScreen({ onLoggedIn }: { onLoggedIn: (creds: AdminCreds) => void }
         setLoading(true);
         setError("");
 
-        const creds: AdminCreds = { username, password };
-
         try {
-            await adminLogin(creds);
-            storeAdminCreds(creds);
-            onLoggedIn(creds);
+            const session = await adminLogin(username, password);
+            storeSession(session);
+            onLoggedIn(session);
         } catch (err) {
-            if (err instanceof TypeError) {
-                // fetch() itself threw: wrong URL, CORS, or backend not running.
-                setError(
-                    "Could not reach the server. Check that the backend is running and VITE_API_URL is set correctly."
-                );
-            } else {
-                setError(err instanceof Error ? err.message : "Login failed.");
-            }
+            setError(err instanceof Error ? err.message : "Login failed.");
         } finally {
             setLoading(false);
         }
@@ -59,9 +57,13 @@ function LoginScreen({ onLoggedIn }: { onLoggedIn: (creds: AdminCreds) => void }
                     Log in to view bookings and messages.
                 </p>
 
-                <label style={styles.label}>Name</label>
+                {notice && <p style={styles.notice}>{notice}</p>}
+
+                <label htmlFor="admin-username" style={styles.label}>Name</label>
                 <input
+                    id="admin-username"
                     type="text"
+                    autoComplete="username"
                     placeholder="admin"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
@@ -69,9 +71,11 @@ function LoginScreen({ onLoggedIn }: { onLoggedIn: (creds: AdminCreds) => void }
                     autoFocus
                 />
 
-                <label style={styles.label}>Password</label>
+                <label htmlFor="admin-password" style={styles.label}>Password</label>
                 <div style={styles.passwordWrap}>
                     <input
+                        id="admin-password"
+                        autoComplete="current-password"
                         type={showPassword ? "text" : "password"}
                         placeholder="••••••••"
                         value={password}
@@ -100,12 +104,20 @@ function LoginScreen({ onLoggedIn }: { onLoggedIn: (creds: AdminCreds) => void }
 
 const PAGE_SIZE = 20;
 
-function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => void }) {
+function Dashboard({
+    session,
+    onLogout
+}: {
+    session: AdminSession;
+    onLogout: (notice?: string) => void;
+}) {
     const [tab, setTab] = useState<"bookings" | "contacts">("bookings");
     const [bookings, setBookings] = useState<Booking[]>([]);
     const [contacts, setContacts] = useState<ContactMessage[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [actionError, setActionError] = useState("");
+    const [reloadCount, setReloadCount] = useState(0);
 
     const [bookingSearch, setBookingSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState<"all" | Booking["status"]>("all");
@@ -114,34 +126,56 @@ function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => voi
     const [contactSearch, setContactSearch] = useState("");
     const [contactPage, setContactPage] = useState(1);
 
-    async function load() {
-        setLoading(true);
-        setError("");
-        try {
-            const [bRes, cRes] = await Promise.all([
-                fetchBookings(creds),
-                fetchContacts(creds)
-            ]);
-            setBookings(bRes.bookings);
-            setContacts(cRes.contacts);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to load data.");
-        } finally {
-            setLoading(false);
+    // Session expired / password changed on the server -> back to the login screen.
+    function handleError(err: unknown, fallback: string): string {
+        if (err instanceof ApiError && err.status === 401) {
+            onLogout(err.message);
+            return "";
         }
+        return err instanceof Error ? err.message : fallback;
     }
 
     useEffect(() => {
-        load();
+        let cancelled = false;
+        Promise.all([fetchBookings(session), fetchContacts(session)])
+            .then(([bRes, cRes]) => {
+                if (cancelled) return;
+                setBookings(bRes.bookings);
+                setContacts(cRes.contacts);
+                setError("");
+            })
+            .catch((err: unknown) => {
+                if (!cancelled) setError(handleError(err, "Failed to load data."));
+            })
+            .finally(() => {
+                if (!cancelled) setLoading(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+        // handleError only depends on props that never change while mounted
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [session, reloadCount]);
 
-    async function handleStatusChange(id: string, status: Booking["status"]) {
+    function reload() {
+        setLoading(true);
+        setActionError("");
+        setReloadCount((n) => n + 1);
+    }
+
+    async function handleStatusChange(booking: Booking, status: Booking["status"]) {
+        if (
+            status === "cancelled" &&
+            !window.confirm(`Cancel the booking of ${booking.name} on ${booking.date} at ${booking.time}?`)
+        ) {
+            return;
+        }
+        setActionError("");
         try {
-            const updated = await updateBookingStatus(creds, id, status);
-            setBookings((prev) => prev.map((b) => (b.id === id ? updated : b)));
+            const updated = await updateBookingStatus(session, booking.id, status);
+            setBookings((prev) => prev.map((b) => (b.id === booking.id ? updated : b)));
         } catch (err) {
-            alert(err instanceof Error ? err.message : "Failed to update status.");
+            setActionError(handleError(err, "Failed to update status."));
         }
     }
 
@@ -184,12 +218,12 @@ function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => voi
                 <h1 style={{ margin: 0 }}>CleanPro Admin</h1>
                 <div>
                     <span style={{ marginRight: 12, color: "#666" }}>
-                        Logged in as <strong>{creds.username}</strong>
+                        Logged in as <strong>{session.username}</strong>
                     </span>
-                    <button style={styles.smallButton} onClick={load}>
+                    <button style={styles.smallButton} onClick={reload}>
                         Refresh
                     </button>
-                    <button style={{ ...styles.smallButton, marginLeft: 8 }} onClick={onLogout}>
+                    <button style={{ ...styles.smallButton, marginLeft: 8 }} onClick={() => onLogout()}>
                         Log out
                     </button>
                 </div>
@@ -212,6 +246,11 @@ function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => voi
 
             {loading && <p>Loading...</p>}
             {error && <p style={{ color: "#c0392b" }}>{error}</p>}
+            {actionError && (
+                <p style={styles.actionError} role="alert">
+                    {actionError}
+                </p>
+            )}
 
             {!loading && !error && tab === "bookings" && (
                 <>
@@ -277,9 +316,10 @@ function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => voi
                                             <td style={styles.td}>
                                                 <select
                                                     value={b.status}
+                                                    aria-label={`Status of ${b.name}'s booking`}
                                                     onChange={(e) =>
                                                         handleStatusChange(
-                                                            b.id,
+                                                            b,
                                                             e.target.value as Booking["status"]
                                                         )
                                                     }
@@ -404,23 +444,28 @@ function Dashboard({ creds, onLogout }: { creds: AdminCreds; onLogout: () => voi
 }
 
 export default function AdminApp() {
-    const [creds, setCreds] = useState<AdminCreds | null>(null);
+    const [session, setSession] = useState<AdminSession | null>(getStoredSession);
+    const [notice, setNotice] = useState("");
 
-    useEffect(() => {
-        const stored = getStoredAdminCreds();
-        if (stored) setCreds(stored);
-    }, []);
-
-    if (!creds) {
-        return <LoginScreen onLoggedIn={setCreds} />;
+    if (!session) {
+        return (
+            <LoginScreen
+                notice={notice}
+                onLoggedIn={(s) => {
+                    setNotice("");
+                    setSession(s);
+                }}
+            />
+        );
     }
 
     return (
         <Dashboard
-            creds={creds}
-            onLogout={() => {
-                clearAdminCreds();
-                setCreds(null);
+            session={session}
+            onLogout={(message) => {
+                clearSession();
+                setNotice(message || "");
+                setSession(null);
             }}
         />
     );
@@ -590,6 +635,21 @@ const styles: Record<string, CSSProperties> = {
         borderBottom: "1px solid #f2f2f2",
         fontSize: 14,
         verticalAlign: "top"
+    },
+    notice: {
+        background: "#fff7e6",
+        color: "#8a5a00",
+        padding: "10px 12px",
+        borderRadius: 8,
+        fontSize: 14,
+        marginBottom: 16
+    },
+    actionError: {
+        background: "#fdeceb",
+        color: "#c0392b",
+        padding: "10px 12px",
+        borderRadius: 8,
+        marginBottom: 14
     },
     statusSelect: {
         padding: "6px 10px",

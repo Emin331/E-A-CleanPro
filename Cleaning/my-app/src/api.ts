@@ -6,22 +6,47 @@ type ApiResponse<T> = {
     errors?: string[];
 } & T;
 
-async function post<T>(path: string, body: unknown): Promise<ApiResponse<T>> {
-    const res = await fetch(`${API_URL}${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-    });
+// Error with the HTTP status, so callers can react to e.g. 401.
+export class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+        super(message);
+        this.status = status;
+    }
+}
+
+const NETWORK_ERROR = "Could not reach the server. Please check your connection and try again.";
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<ApiResponse<T>> {
+    let res: Response;
+    try {
+        res = await fetch(`${API_URL}${path}`, init);
+    } catch {
+        throw new ApiError(NETWORK_ERROR, 0);
+    }
 
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
         const errors = data.errors as string[] | undefined;
-        throw new Error(errors?.join(" ") || data.message || "Request failed.");
+        throw new ApiError(
+            errors?.join(" ") || data.message || `Request failed (HTTP ${res.status}).`,
+            res.status
+        );
     }
 
     return data as ApiResponse<T>;
 }
+
+function jsonInit(method: string, body: unknown, headers: Record<string, string> = {}): RequestInit {
+    return {
+        method,
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body)
+    };
+}
+
+// ---- Public ----
 
 export interface BookingPayload {
     name: string;
@@ -42,35 +67,33 @@ export interface ContactPayload {
 export interface SlotState {
     time: string;
     available: boolean;
-    reason?: "booked" | "too_close" | "day_full";
+    reason?: "past" | "booked" | "too_close" | "day_full";
 }
 
 export interface Availability {
     date: string;
+    minDate: string;
+    maxDate: string;
     maxPerDay: number;
     freeHoursBetween: number;
     fullyBooked: boolean;
     slots: SlotState[];
 }
 
-// Public: which times are still free on a given day (YYYY-MM-DD).
-export async function fetchAvailability(date: string): Promise<Availability> {
-    const res = await fetch(
-        `${API_URL}/bookings/availability?date=${encodeURIComponent(date)}`
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.message || "Could not load available times.");
-    }
-    return data as Availability;
+// Which times are still free on a given day (YYYY-MM-DD).
+export function fetchAvailability(date: string) {
+    return request<Availability>(`/bookings/availability?date=${encodeURIComponent(date)}`);
 }
 
 export function createBooking(payload: BookingPayload) {
-    return post<{ booking: unknown }>("/bookings", payload);
+    return request<{ booking: { id: string; date: string; time: string } }>(
+        "/bookings",
+        jsonInit("POST", payload)
+    );
 }
 
 export function sendContactMessage(payload: ContactPayload) {
-    return post<{ entry: unknown }>("/contact", payload);
+    return request<object>("/contact", jsonInit("POST", payload));
 }
 
 // ---- Admin ----
@@ -96,85 +119,71 @@ export interface ContactMessage {
     message: string;
 }
 
-export interface AdminCreds {
+// A login session. Only the signed token is kept — never the password.
+export interface AdminSession {
     username: string;
-    password: string;
+    token: string;
+    expiresAt: number;
 }
 
-const ADMIN_CREDS_STORAGE = "cleanpro_admin_creds";
+// sessionStorage: forgotten when the browser tab/window is closed.
+const SESSION_STORAGE = "cleanpro_admin_session";
 
-export function getStoredAdminCreds(): AdminCreds | null {
-    const raw = localStorage.getItem(ADMIN_CREDS_STORAGE);
-    if (!raw) return null;
+export function getStoredSession(): AdminSession | null {
     try {
-        return JSON.parse(raw) as AdminCreds;
+        const raw = sessionStorage.getItem(SESSION_STORAGE);
+        if (!raw) return null;
+        const session = JSON.parse(raw) as AdminSession;
+        return session.expiresAt > Date.now() ? session : null;
     } catch {
         return null;
     }
 }
 
-export function storeAdminCreds(creds: AdminCreds) {
-    localStorage.setItem(ADMIN_CREDS_STORAGE, JSON.stringify(creds));
-}
-
-export function clearAdminCreds() {
-    localStorage.removeItem(ADMIN_CREDS_STORAGE);
-}
-
-function adminHeaders(creds: AdminCreds) {
-    return {
-        "x-admin-user": creds.username,
-        "x-admin-key": creds.password
-    };
-}
-
-async function adminGet<T>(path: string, creds: AdminCreds): Promise<ApiResponse<T>> {
-    const res = await fetch(`${API_URL}${path}`, { headers: adminHeaders(creds) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.message || "Request failed.");
+export function storeSession(session: AdminSession) {
+    try {
+        sessionStorage.setItem(SESSION_STORAGE, JSON.stringify(session));
+    } catch {
+        // storage blocked (private mode) — the session still works until reload
     }
-    return data as ApiResponse<T>;
 }
 
-export async function adminLogin(creds: AdminCreds): Promise<boolean> {
-    const res = await fetch(`${API_URL}/admin/login`, {
-        method: "POST",
-        headers: adminHeaders(creds)
-    });
-
-    if (res.ok) return true;
-
-    // Surface the server's real message (e.g. ".env not set" vs "wrong
-    // password") instead of always saying "wrong password".
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || `Login failed (HTTP ${res.status}).`);
+export function clearSession() {
+    try {
+        sessionStorage.removeItem(SESSION_STORAGE);
+    } catch {
+        // ignore
+    }
 }
 
-export function fetchBookings(creds: AdminCreds) {
-    return adminGet<{ bookings: Booking[]; count: number }>("/bookings", creds);
+function auth(session: AdminSession) {
+    return { Authorization: `Bearer ${session.token}` };
 }
 
-export function fetchContacts(creds: AdminCreds) {
-    return adminGet<{ contacts: ContactMessage[]; count: number }>("/contact", creds);
+export async function adminLogin(username: string, password: string): Promise<AdminSession> {
+    const data = await request<{ username: string; token: string; expiresAt: number }>(
+        "/admin/login",
+        jsonInit("POST", { username, password })
+    );
+    return { username: data.username, token: data.token, expiresAt: data.expiresAt };
+}
+
+export function fetchBookings(session: AdminSession) {
+    return request<{ bookings: Booking[]; count: number }>("/bookings", { headers: auth(session) });
+}
+
+export function fetchContacts(session: AdminSession) {
+    return request<{ contacts: ContactMessage[]; count: number }>("/contact", { headers: auth(session) });
 }
 
 export async function updateBookingStatus(
-    creds: AdminCreds,
+    session: AdminSession,
     id: string,
     status: Booking["status"]
 ): Promise<Booking> {
-    const res = await fetch(`${API_URL}/bookings/${id}`, {
-        method: "PATCH",
-        headers: {
-            "Content-Type": "application/json",
-            ...adminHeaders(creds)
-        },
-        body: JSON.stringify({ status })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.message || "Request failed.");
-    }
-    return data.booking as Booking;
+    const data = await request<{ booking: Booking }>(
+        `/bookings/${encodeURIComponent(id)}`,
+        jsonInit("PATCH", { status }, auth(session))
+    );
+    return data.booking;
 }
